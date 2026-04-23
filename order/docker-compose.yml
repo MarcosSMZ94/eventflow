@@ -1,0 +1,67 @@
+services:
+  nats:
+    image: nats:2.10
+    container_name: order-nats
+    command:
+      - -c
+      - /etc/nats/nats.conf
+    ports:
+      - "4222:4222"
+      - "6222:6222"
+      - "8222:8222"
+    volumes:
+      - ./observability/nats.conf:/etc/nats/nats.conf:ro
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    container_name: order-jaeger
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+
+  order-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: order-api
+    environment:
+      - APP_PORT=8080
+      - NATS_URL=nats://nats:4222
+      - OTEL_ENABLED=true
+      - OTEL_SERVICE_NAME=order-api
+      - OTEL_EXPORTER_OTLP_ENDPOINT=jaeger:4317
+      - OTEL_EXPORTER_OTLP_INSECURE=true
+    ports:
+      - "8080:8080"
+    depends_on:
+      - nats
+      - jaeger
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: order-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - order-api
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: order-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - ./observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
